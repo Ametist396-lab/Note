@@ -1,73 +1,131 @@
-﻿import { useState, useMemo } from 'react';
+﻿import { useState } from 'react'; // Убрали useMemo
 import { useNotes } from '../hooks/useNotes';
 import { Button } from '../shared/Button';
 import { ScrollArea } from '../shared/ScrollArea';
 import { Checkbox } from '../shared/Checkbox';
 import { parseTasksFromNote, syncAggregatedChanges, buildAggregatedMarkdown } from '../../core/utils/taskUtils';
-import type { TaskItem } from '../../core/entities/Task';
 
 export function TasksPage() {
     const { notes, updateNote } = useNotes();
-    const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+
+    // Состояние для скрытия/раскрытия заметок (теперь это простой массив названий)
+    const [collapsedSections, setCollapsedSections] = useState([]);
     const [aggregatedMarkdown, setAggregatedMarkdown] = useState('');
     const [isEditing, setIsEditing] = useState(false);
 
-    const tasksByNote = useMemo(() => {
-        const map = new Map<string, { noteId: string; tasks: TaskItem[] }>();
-        for (const note of notes) {
-            const tasks = parseTasksFromNote(note);
+    // НОВИЧКОВЫЙ СПОСОБ: Группируем задачи по заметкам с помощью обычного массива объектов
+    const getTasksByNote = () => {
+        const result = [];
+        for (let i = 0; i < notes.length; i++) {
+            const note = notes[i];
+            const tasks = parseTasksFromNote(note); // Используем утилиту для чтения задач
+
             if (tasks.length > 0) {
-                map.set(note.title, { noteId: note.id, tasks });
+                result.push({
+                    noteId: note.id,
+                    title: note.title,
+                    tasks: tasks
+                });
             }
         }
-        return map;
-    }, [notes]);
+        return result;
+    };
 
-    const totalTasks = useMemo(() => {
-        let total = 0;
-        const entries = Array.from(tasksByNote.values());
-        for (let i = 0; i < entries.length; i++) {
-            total += entries[i].tasks.length;
+    const tasksByNoteList = getTasksByNote();
+
+    // Считаем общее число задач обычным циклом
+    let totalTasks = 0;
+    let completedTasks = 0;
+    for (let i = 0; i < tasksByNoteList.length; i++) {
+        const item = tasksByNoteList[i];
+        totalTasks += item.tasks.length;
+
+        // Считаем выполненные
+        for (let j = 0; j < item.tasks.length; j++) {
+            if (item.tasks[j].checked) {
+                completedTasks++;
+            }
         }
-        return total;
-    }, [tasksByNote]);
+    }
 
-    const completedTasks = useMemo(() => {
-        let completed = 0;
-        const entries = Array.from(tasksByNote.values());
-        for (let i = 0; i < entries.length; i++) {
-            completed += entries[i].tasks.filter((t: TaskItem) => t.checked).length;
-        }
-        return completed;
-    }, [tasksByNote]);
-
-    const toggleTask = (noteId: string, taskText: string) => {
+    // Переключение галочки у задачи (выполнено / не выполнено)
+    const toggleTask = (noteId, taskText) => {
         const note = notes.find((n) => n.id === noteId);
         if (!note) return;
-        const newContent = note.content
-            .split('\n')
-            .map((line) => {
-                const match = line.match(/^(-|\*)\s+\[([ x])\]\s+(.*)$/);
-                if (match && match[3] === taskText) {
-                    const newCheck = match[2] === 'x' ? ' ' : 'x';
-                    return `${match[1]} [${newCheck}] ${match[3]}`;
+
+        // Вместо сложных регулярных выражений бьем текст на строки
+        const lines = note.content.split('\n');
+        const updatedLines = [];
+
+        for (let i = 0; i < lines.length; i++) {
+            let line = lines[i];
+
+            // Если строка содержит нашу задачу
+            if (line.includes(taskText)) {
+                if (line.includes('- [ ]')) {
+                    line = line.replace('- [ ]', '- [x]');
+                } else if (line.includes('- [x]')) {
+                    line = line.replace('- [x]', '- [ ]');
                 }
-                return line;
-            })
-            .join('\n');
+            }
+            updatedLines.push(line);
+        }
+
+        updateNote(noteId, { content: updatedLines.join('\n') });
+    };
+
+    // Свернуть или развернуть блок заметки
+    const toggleSection = (title) => {
+        if (collapsedSections.includes(title)) {
+            // Если уже скрыто — удаляем из списка скрытых
+            setCollapsedSections(collapsedSections.filter((t) => t !== title));
+        } else {
+            // Если не скрыто — добавляем в список
+            setCollapsedSections([...collapsedSections, title]);
+        }
+    };
+
+    // Добавление новой задачи в конец заметки
+    const addTask = (noteId, taskText) => {
+        const note = notes.find((n) => n.id === noteId);
+        if (!note || !taskText.trim()) return;
+
+        const newContent = note.content + '\n- [ ] ' + taskText.trim();
         updateNote(noteId, { content: newContent });
     };
 
-    const toggleSection = (title: string) => {
-        const newCollapsed = new Set(collapsedSections);
-        if (newCollapsed.has(title)) {
-            newCollapsed.delete(title);
-        } else {
-            newCollapsed.add(title);
+    // Удаление задачи из текста заметки
+    const deleteTask = (noteId, taskText) => {
+        const note = notes.find((n) => n.id === noteId);
+        if (!note) return;
+
+        const lines = note.content.split('\n');
+        const updatedLines = [];
+
+        for (let i = 0; i < lines.length; i++) {
+            // Если строка НЕ содержит текст удаляемой задачи, оставляем её
+            if (!lines[i].includes(taskText)) {
+                updatedLines.push(lines[i]);
+            }
         }
-        setCollapsedSections(newCollapsed);
+
+        updateNote(noteId, { content: updatedLines.join('\n') });
     };
 
+    // Подготовка данных для массового редактирования
+    const startEditing = () => {
+        const map = new Map();
+        for (let i = 0; i < notes.length; i++) {
+            const tasks = parseTasksFromNote(notes[i]);
+            if (tasks.length > 0) {
+                map.set(notes[i].title, tasks);
+            }
+        }
+        setAggregatedMarkdown(buildAggregatedMarkdown(map));
+        setIsEditing(true);
+    };
+
+    // Сохранение массового редактирования
     const handleAggregatedSave = () => {
         const updatedNotes = syncAggregatedChanges(notes, aggregatedMarkdown);
         for (let i = 0; i < updatedNotes.length; i++) {
@@ -78,38 +136,6 @@ export function TasksPage() {
             }
         }
         setIsEditing(false);
-    };
-
-    const startEditing = () => {
-        const map = new Map<string, TaskItem[]>();
-        for (const note of notes) {
-            const tasks = parseTasksFromNote(note);
-            if (tasks.length) {
-                map.set(note.title, tasks);
-            }
-        }
-        setAggregatedMarkdown(buildAggregatedMarkdown(map));
-        setIsEditing(true);
-    };
-
-    const deleteTask = (noteId: string, taskText: string) => {
-        const note = notes.find((n) => n.id === noteId);
-        if (!note) return;
-        const newContent = note.content
-            .split('\n')
-            .filter((line) => {
-                const match = line.match(/^(-|\*)\s+\[([ x])\]\s+(.*)$/);
-                return !(match && match[3] === taskText);
-            })
-            .join('\n');
-        updateNote(noteId, { content: newContent });
-    };
-
-    const addTask = (noteId: string, taskText: string) => {
-        const note = notes.find((n) => n.id === noteId);
-        if (!note || !taskText.trim()) return;
-        const newContent = `${note.content}\n- [ ] ${taskText.trim()}`;
-        updateNote(noteId, { content: newContent });
     };
 
     if (notes.length === 0) {
@@ -135,9 +161,7 @@ export function TasksPage() {
                     ) : (
                         <>
                             <Button onClick={handleAggregatedSave}>Сохранить изменения</Button>
-                            <Button variant="outline" onClick={() => setIsEditing(false)}>
-                                Отмена
-                            </Button>
+                            <Button variant="outline" onClick={() => setIsEditing(false)}>Отмена</Button>
                         </>
                     )}
                 </div>
@@ -149,40 +173,42 @@ export function TasksPage() {
                         value={aggregatedMarkdown}
                         onChange={(e) => setAggregatedMarkdown(e.target.value)}
                         className="w-full h-full min-h-[400px] font-mono text-sm p-2 border rounded"
-                        placeholder="## Название заметки&#10;- [ ] задача 1&#10;- [x] задача 2"
+                        placeholder="## Название заметки&#10;- [ ] задача 1"
                     />
                 </ScrollArea>
             ) : (
                 <ScrollArea className="flex-1">
                     <div className="space-y-6">
-                        {Array.from(tasksByNote.entries()).map(([title, { noteId, tasks }]) => (
-                            <div key={noteId} className="border rounded-lg overflow-hidden">
+                        {tasksByNoteList.map((item) => (
+                            <div key={item.noteId} className="border rounded-lg overflow-hidden">
                                 <button
                                     className="w-full text-left p-3 bg-gray-100 font-semibold flex justify-between items-center hover:bg-gray-200"
-                                    onClick={() => toggleSection(title)}
+                                    onClick={() => toggleSection(item.title)}
                                 >
-                                    <span>{title}</span>
-                                    <span>{collapsedSections.has(title) ? '▶' : '▼'}</span>
+                                    <span>{item.title}</span>
+                                    <span>{collapsedSections.includes(item.title) ? '▶' : '▼'}</span>
                                 </button>
-                                {!collapsedSections.has(title) && (
+
+                                {!collapsedSections.includes(item.title) && (
                                     <div className="p-3 space-y-2">
-                                        {tasks.map((task, idx) => (
+                                        {item.tasks.map((task, idx) => (
                                             <div key={idx} className="flex items-center gap-2 group">
                                                 <Checkbox
                                                     checked={task.checked}
-                                                    onChange={() => toggleTask(noteId, task.taskText)}
+                                                    onChange={() => toggleTask(item.noteId, task.taskText)}
                                                 />
                                                 <span className={task.checked ? 'line-through text-gray-400' : ''}>
                                                     {task.taskText}
                                                 </span>
                                                 <button
                                                     className="ml-auto text-red-400 opacity-0 group-hover:opacity-100 transition"
-                                                    onClick={() => deleteTask(noteId, task.taskText)}
+                                                    onClick={() => deleteTask(item.noteId, task.taskText)}
                                                 >
                                                     Удалить
                                                 </button>
                                             </div>
                                         ))}
+
                                         <div className="mt-2">
                                             <input
                                                 type="text"
@@ -190,7 +216,7 @@ export function TasksPage() {
                                                 className="w-full p-1 text-sm border rounded"
                                                 onKeyDown={(e) => {
                                                     if (e.key === 'Enter' && e.currentTarget.value.trim()) {
-                                                        addTask(noteId, e.currentTarget.value);
+                                                        addTask(item.noteId, e.currentTarget.value);
                                                         e.currentTarget.value = '';
                                                     }
                                                 }}

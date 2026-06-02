@@ -46,15 +46,31 @@ export function useNotes() {
         return sortOrder === 'desc' ? sorted.reverse() : sorted;
     }, [notes, searchQuery, selectedTags, sortBy, sortOrder]);
 
-    const createNote = useCallback(() => {
+    // Мы добавили параметр "type", который может быть либо 'note', либо 'todo'.
+    // По умолчанию, если ничего не передать (например, createNote()), он будет равен 'note'.
+    const createNote = useCallback((type: 'note' | 'todo' = 'note') => {
+
+        // Новичковый подход: настраиваем стартовые значения в зависимости от типа
+        let defaultTitle = 'Новая заметка';
+        let defaultContent = '';
+
+        if (type === 'todo') {
+            defaultTitle = 'Новый список задач';
+            // Для списка задач сразу подставим первый пустой чекбокс, 
+            // чтобы пользователь понимал, что это список дел
+            defaultContent = '- [ ] ';
+        }
+
         const newNote = noteRepository.create({
-            title: 'Новая заметка',
-            content: '',
+            title: defaultTitle,
+            content: defaultContent,
             isPinned: false,
             tags: [],
             color: '#ffffff',
             order: Date.now(),
+            type: type, // Передаем наш тип в репозиторий (в ту функцию createNote, что мы меняли шагом ранее)
         });
+
         setNotes((prev) => [newNote, ...prev]);
         setActiveNoteId(newNote.id);
     }, [noteRepository]);
